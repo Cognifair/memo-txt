@@ -6,6 +6,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GIF = ROOT / "references" / "assets" / "import-flow-36b59d.gif"
+PASTE_STEP = (
+    "3. 网页粘贴：如有同批视觉验收通过的 `web-paste.txt`，请粘贴该稿；"
+    "不要粘贴含牌组头的完整 TXT 文件。保持 ### / === / --- 默认，先核对预览，再点「导入」。"
+)
 
 
 def main():
@@ -27,7 +31,7 @@ def main():
     print("导入方式（电脑版 Markji）：")
     print("1. 打开制卡桌面，进入目标牌组")
     print("2. 右上角「批量制卡」→「从文本导入」")
-    print("3. 粘贴 TXT，保持 ### / === / --- 默认，先看预览，再点「导入」")
+    print(PASTE_STEP)
     print()
     print(f"![TXT 导入流程]({link})")
     print()

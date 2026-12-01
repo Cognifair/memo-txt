@@ -41,11 +41,36 @@ AUD_001
 """
 SOURCE = "https://www.markji.com/deck/editor/mock-source"
 TARGET = "https://www.markji.com/deck/editor/mock-target"
+FOLDER_LIBRARY = """<app-my-decks><ul class=folders>
+<li class="folder-name selected-folder" folder-id="first"><span folder-id="first">自用</span></li>
+<li class=folder-name folder-id="second"><span folder-id="second">牌组托管</span></li>
+</ul><p>长按拖动可调整排序及分组</p>
+<div class=decks-of-folder><a>其他牌组</a></div>
+<div class=loading-deck-list hidden>加载中</div></app-my-decks>
+<script>
+const list = document.querySelector('.decks-of-folder');
+const loader = document.querySelector('.loading-deck-list');
+const tabs = [...document.querySelectorAll('li.folder-name')];
+for (const [i, tab] of tabs.entries()) tab.querySelector('span').onclick = () => {
+    for (const t of tabs) t.classList.toggle('selected-folder', t === tab);
+    list.hidden = true;
+    loader.hidden = false;
+    setTimeout(() => {
+        list.innerHTML = i || document.body.dataset.duplicate
+            ? '<a target="_blank" href="' + location.origin + '/deck/editor/mock-target">target</a>'
+            : '<a>其他牌组</a>';
+        list.hidden = false;
+        loader.hidden = true;
+    }, 70);
+};
+</script>"""
 LIBRARY = """<a href="/setting" aria-label="打开账号管理">账号</a>
 <p>长按拖动可调整排序及分组</p>
 <button onclick="document.querySelector('[role=menuitem]').hidden=false">+ 新建牌组</button>
 <button role=menuitem hidden onclick="document.querySelector('input').click()">导入 Anki 牌组</button>
-<input type=file hidden onchange="document.querySelector('#row').hidden=false">
+<input type=file hidden onchange="document.querySelector('#filename').textContent=this.files[0].name; document.querySelector('#apkg-dialog').showModal()">
+<dialog id="apkg-dialog"><h2>导入 Anki 牌组</h2><p id="filename"></p>
+<button onclick="this.closest('dialog').close(); document.querySelector('#row').hidden=false">导入</button></dialog>
 <a id=row hidden href='""" + SOURCE + """' target=_blank>probe</a>"""
 SOURCE_PAGE = """<header><h1>probe</h1><button class=icondeck_more onclick="out.hidden=false">…</button></header>
 <button id=out hidden onclick="txt.hidden=false">导出牌组</button>
@@ -62,6 +87,11 @@ DEST_PAGE = """<h1>target</h1><button onclick="mode.hidden=false">批量制卡</
 <label><input type=radio checked>---</label>
 <div class=ql-editor contenteditable=true oninput="result.textContent='2 张卡片'; go.disabled=false"></div>
 <span id=result>0 张卡片</span><button id=go disabled onclick="document.body.dataset.committed='yes'">导入</button></section>"""
+NEW_DECK_PAGE = """<h1 onclick="editor.hidden=false">未命名牌组</h1>
+<input id=editor hidden placeholder="请输入标题" onkeydown="
+  if(event.key==='Enter')document.querySelector('h1').textContent=this.value;
+  if(event.key==='Escape')this.hidden=true;
+">"""
 
 
 class ProbeTests(unittest.TestCase):
@@ -101,7 +131,9 @@ class ProbeTests(unittest.TestCase):
                                      headers={"Content-Disposition": "attachment; filename=probe.txt"},
                                      body=EXPORT)
                 return r.fulfill(status=200, content_type="text/html; charset=utf-8",
-                    body={m.HOME_URL: LIBRARY, SOURCE: SOURCE_PAGE, TARGET: DEST_PAGE}.get(r.request.url, ""))
+                    body={m.HOME_URL: LIBRARY, SOURCE: SOURCE_PAGE, TARGET: DEST_PAGE,
+                          "https://www.markji.com/deck/editor/new": NEW_DECK_PAGE,
+                          m.HOME_URL + "?mock=folders": FOLDER_LIBRARY}.get(r.request.url, ""))
             ctx.route("**/*", route)
             lib = m.library(ctx, m.HOME_URL)
             dest = m.open_editor(ctx, TARGET, "target")
@@ -117,6 +149,23 @@ class ProbeTests(unittest.TestCase):
             m.import_preview(dest, payload, count)
             self.assertIn("[Audio#ID/defZz#]", dest.locator(".ql-editor").inner_text())
             self.assertIsNone(dest.locator("body").get_attribute("data-committed"))
+            folders = ctx.new_page()
+            folders.goto(m.HOME_URL + "?mock=folders")
+            self.assertEqual(m.open_named_editor(folders, "target", 3000).url, TARGET)
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                m.open_named_editor(folders, "missing", 3000)
+            folders.locator("body").evaluate("(e) => { e.dataset.duplicate = 'yes'; }")
+            with self.assertRaisesRegex(ValueError, "同名"):
+                m.open_named_editor(folders, "target", 3000)
+            self.assertIsNone(m.named_folder(folders, "unused", 3000, allow_missing=True))
+            lib.locator("body").evaluate("""(e) => {
+                e.insertAdjacentHTML('beforeend',
+                    '<a href="/deck/editor/new" target="_blank" hidden>新建空牌组</a>');
+                e.querySelector('button').addEventListener('click', () => e.lastElementChild.hidden = false);
+            }""")
+            created = m.create_target(lib, "new test target")
+            self.assertTrue(created.get_by_role("heading", level=1, name="new test target").is_visible())
+            self.assertFalse(created.get_by_placeholder("请输入标题").is_visible())
             browser.close()
 
 

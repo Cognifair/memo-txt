@@ -2,6 +2,16 @@
 
 遵循语义化版本：修 bug → patch，新增能力 → minor，改变契约 → major。
 
+## v1.4.2 — 2026-12-01
+
+影响面：memo-txt(SKILL.md, CHANGELOG.md, references/container-format.md, references/import-guide.md, scripts/finalize_txt.py, scripts/import_guide.py, scripts/lint_txt.py, scripts/test_cli.py)
+
+### 修复
+
+- 牌组简介必须紧跟牌组名称，中间不能有空行；新增 `metadata_not_adjacent` 错误。
+- 网页粘贴统一使用同批验收通过的 `web-paste.txt`，不再提示粘贴完整 TXT 容器。
+- finalize/import guide 的 stderr 使用 UTF-8，避免 Windows 控制台编码错误；新增对应回归测试。
+
 ## v1.4.1 — 2026-11-25
 
 影响面：memo-txt(SKILL.md, CHANGELOG.md, version.json, agents/openai.yaml)

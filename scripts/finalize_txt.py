@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from import_guide import PASTE_STEP
+
 ROOT = Path(__file__).resolve().parent.parent
 LINT = Path(__file__).with_name("lint_txt.py")
 GIF = ROOT / "references" / "assets" / "import-flow-36b59d.gif"
@@ -15,6 +17,8 @@ GIF = ROOT / "references" / "assets" / "import-flow-36b59d.gif"
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     print("NOTE: paste stdout as plain Markdown; do not wrap it in a code fence, "
           "or the GIF will not render.", file=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -72,7 +76,7 @@ def main():
     print("导入方式（电脑版 Markji）：")
     print("1. 打开制卡桌面，进入目标牌组")
     print("2. 右上角「批量制卡」→「从文本导入」")
-    print("3. 粘贴 TXT，保持 ### / === / --- 默认，先看预览，再点「导入」")
+    print(PASTE_STEP)
     print()
     print(f"![TXT 导入流程]({image_link})")
     print()

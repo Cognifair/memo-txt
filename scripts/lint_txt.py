@@ -29,7 +29,7 @@ def lint_text(text, require_answer_line=False, char_limit=None, warn_limit=None)
     }
     current = None
     pending = []
-    metadata_seen = set()
+    metadata_lines = {}
 
     def issue(level, line, code, message):
         result[level].append({"line": line, "code": code, "message": message})
@@ -108,9 +108,9 @@ def lint_text(text, require_answer_line=False, char_limit=None, warn_limit=None)
                 continue
             key = next((key for key in ("牌组名称", "牌组简介") if value.startswith(key + "：")), None)
             if key:
-                if key in metadata_seen:
+                if key in metadata_lines:
                     issue("errors", number, "duplicate_metadata", "Metadata field occurs more than once.")
-                metadata_seen.add(key)
+                metadata_lines.setdefault(key, number)
                 if key == "牌组名称":
                     result["deck_name"] = value.split("：", 1)[1].strip()
                     if not result["deck_name"]:
@@ -124,8 +124,13 @@ def lint_text(text, require_answer_line=False, char_limit=None, warn_limit=None)
     if current is not None and current["card_count"] == 0:
         issue("warnings", current["line"], "empty_chapter", "Chapter has no cards.")
     for key in ("牌组名称", "牌组简介"):
-        if key not in metadata_seen:
+        if key not in metadata_lines:
             issue("errors", 1, "missing_metadata", f"Missing {key}： before first chapter.")
+    name_line = metadata_lines.get("牌组名称")
+    intro_line = metadata_lines.get("牌组简介")
+    if name_line is not None and intro_line is not None and intro_line != name_line + 1:
+        issue("errors", intro_line, "metadata_not_adjacent",
+              f"第 {intro_line} 行「牌组简介：」须紧跟第 {name_line} 行「牌组名称：」，顺序固定、中间不留空行。")
     if not result["card_count"]:
         issue("errors", 1, "no_cards", "No nonempty card blocks found.")
     result["chapter_count"] = len(result["chapters"])

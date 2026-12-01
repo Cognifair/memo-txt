@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from time import perf_counter
 from urllib.parse import urlparse
 
 
@@ -107,22 +108,87 @@ def open_editor(ctx, url, expected=None):
     return page
 
 
-def library(ctx, url):
+def library(ctx, url, *, interactive=True):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     page = ctx.new_page()
     page.goto(web_url(url), wait_until="domcontentloaded")
     account = page.get_by_role("link", name="打开账号管理")
-    if not account.is_visible():
+    if interactive and not account.is_visible():
         print("如网页尚未登录，请在 Playwright 打开的 Chrome 窗口手动登录。", flush=True)
-    account.wait_for(timeout=120_000)
+    try:
+        account.wait_for(timeout=120_000 if interactive else 10_000)
+    except PlaywrightTimeout as exc:
+        if interactive:
+            raise
+        raise RuntimeError("后台未能确认墨墨登录状态；请用同一 --profile 执行 web-media login，确认账号后再试。尚未上传或提交。") from exc
     page.get_by_role("button", name="+ 新建牌组", exact=True).wait_for()
     return page
 
 
 def library_row(page, name):
-    return page.locator("a:visible").and_(page.get_by_text(name, exact=True))
+    scope = page.locator("app-my-decks .decks-of-folder")
+    scope = scope if scope.count() else page
+    return scope.locator("a:visible").and_(page.get_by_text(name, exact=True))
+
+
+FOLDERS = "ul.folders > li.folder-name[folder-id]"
+LIBRARY_READY = "长按拖动可调整排序及分组"
+
+
+def wait_folder_list(page, timeout):
+    page.get_by_text(LIBRARY_READY, exact=True).wait_for(timeout=timeout)
+    if page.locator("app-my-decks").count():
+        page.locator("app-my-decks .loading-deck-list").wait_for(state="hidden", timeout=timeout)
+        page.locator("app-my-decks .decks-of-folder").wait_for(timeout=timeout)
+
+
+def named_folder(page, name, timeout, *, allow_missing=False):
+    """Inspect every folder before opening a deck; restore the original view."""
+    wait_folder_list(page, timeout)
+    folders = page.locator(FOLDERS)
+    if not folders.count():
+        return None
+    original = folders.and_(page.locator(".selected-folder")).get_attribute("folder-id")
+    ids = folders.evaluate_all("(items) => items.map(item => item.getAttribute('folder-id'))")
+    hits = []
+
+    def select(folder_id):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", folder_id or ""):
+            raise ValueError("无法确认牌库文件夹。")
+        tab = page.locator(f'{FOLDERS}[folder-id="{folder_id}"]')
+        selected = tab.and_(page.locator(".selected-folder"))
+        label = tab.locator("span[folder-id]")
+        if not selected.is_visible():
+            label.click(timeout=timeout)
+        selected.wait_for(timeout=timeout)
+        wait_folder_list(page, timeout)
+        return label
+
+    try:
+        for folder_id in ids:
+            tab = select(folder_id)
+            hits.extend((folder_id, tab.inner_text()) for _ in range(library_row(page, name).count()))
+    finally:
+        select(original)
+    if len(hits) > 1:
+        raise ValueError(f"找到多个同名牌组「{name}」（{'、'.join(label for _, label in hits)}）；请指定编辑页 URL。")
+    if not hits:
+        if allow_missing:
+            return None
+        raise ValueError(f"已检查 {len(ids)} 个文件夹，未找到牌组「{name}」。")
+    return select, hits[0][0]
 
 
 def open_named_editor(library_page, name, timeout=15_000):
+    match = named_folder(library_page, name, timeout)
+    if match:
+        select, folder_id = match
+        select(folder_id)
+    return open_current_editor(library_page, name, timeout)
+
+
+def open_current_editor(library_page, name, timeout):
     row = library_row(library_page, name)
     row.wait_for(timeout=timeout)
     with library_page.context.expect_page(timeout=15_000) as popup:
@@ -133,8 +199,28 @@ def open_named_editor(library_page, name, timeout=15_000):
     return page
 
 
+def create_target(library_page, name):
+    library_page.bring_to_front()
+    library_page.get_by_role("button", name="+ 新建牌组", exact=True).click()
+    with library_page.context.expect_page() as popup:
+        library_page.get_by_text("新建空牌组", exact=True).click()
+    page = popup.value
+    page.wait_for_url("https://www.markji.com/deck/editor/new")
+    page.get_by_role("heading", level=1, name="未命名牌组", exact=True).click()
+    title = page.get_by_placeholder("请输入标题", exact=True)
+    title.fill(name)
+    title.press("Enter")
+    page.get_by_role("heading", level=1, name=name, exact=True).wait_for()
+    if title.is_visible():
+        page.keyboard.press("Escape")
+    if title.is_visible():
+        page.mouse.click(15, 90)
+    title.wait_for(state="hidden")
+    return page
+
+
 def upload_apkg(page, path, timeout):
-    # Use the real visible file chooser. Selecting a file can start import.
+    # Select the file, then explicitly confirm the matching APKG dialog.
     row = library_row(page, path.stem)
     ready = page.get_by_text("长按拖动可调整排序及分组", exact=True)
     ready.wait_for()
@@ -145,7 +231,11 @@ def upload_apkg(page, path, timeout):
         page.get_by_role("menuitem", name=re.compile("导入 Anki 牌组")).click()
     try:
         picker.value.set_files(str(path))
-        return open_named_editor(page, path.stem, timeout)
+        dialog = page.get_by_role("dialog").filter(
+            has=page.get_by_text("导入 Anki 牌组", exact=True))
+        dialog.get_by_text(path.name, exact=True).wait_for(timeout=15_000)
+        dialog.get_by_role("button", name="导入", exact=True).click()
+        return open_current_editor(page, path.stem, timeout)
     except Exception as exc:
         raise RuntimeError(f"{path.name} 已选中，但未确认中转牌组。请先查牌库，不要直接重传。") from exc
 
@@ -216,13 +306,13 @@ def submit_baseline(page, titles):
 
 
 def verify_submitted(ctx, url, name, before, titles, record,
-                     *, verify_range=None, verify_path=None, payload=None):
+                     *, verify_range=None, verify_path=None, payload=None, new_target=False):
     check = open_editor(ctx, url, name)
     expected = before + len(titles)
     counter = check.locator("header").get_by_text(count_pattern(expected))
     counter.wait_for(timeout=25_000)
     record(f"独立重新打开后，牌组卡数 {before} → {expected}。")
-    if verify_range:
+    if verify_range or new_target:
         from tempfile import TemporaryDirectory
         with TemporaryDirectory(dir=verify_path.parent) as folder:
             raw = Path(folder) / "verification.txt"
@@ -233,7 +323,8 @@ def verify_submitted(ctx, url, name, before, titles, record,
                     or [m[0] for m in TAG.finditer(normalized)] != [m[0] for m in TAG.finditer(payload)]):
                 raise ValueError("独立导出的题面或媒体标签与提交文本不一致。")
             new_text(verify_path, result)
-        record(f"已从第 {verify_range} 张回读核对题面与完整媒体标签。")
+        scope = f"第 {verify_range} 张" if verify_range else "新牌组"
+        record(f"已从{scope}回读核对题面与完整媒体标签。")
     else:
         for title in titles:
             title_match(check, title).first.wait_for(timeout=8_000)
@@ -254,11 +345,16 @@ def parse():
     source.add_argument("--exported-txt", action="append", type=Path, help="复用已经下载的含语法 TXT")
     run.add_argument("--library-url", default=HOME_URL, help="默认我的牌库；也可指定官网文件夹地址")
     run.add_argument("--template", type=Path, required=True)
-    run.add_argument("--target-url", help="目标牌组编辑器完整 URL；不填则按名称从当前列表查找")
+    target = run.add_mutually_exclusive_group()
+    target.add_argument("--target-url", help="目标牌组编辑器完整 URL；不填则跨文件夹按名称查找")
+    target.add_argument("--create-target", action="store_true", help="明确授权新建目标牌组；须同时使用 --commit")
     run.add_argument("--target-name", required=True, help="目标牌组准确名称，用于防错")
     run.add_argument("--run-dir", type=Path, required=True, help="新建的结果目录，不能已存在")
     run.add_argument("--upload-timeout", type=int, default=300, help="每包处理等待秒数")
     run.add_argument("--commit", action="store_true", help="预览核对后真的提交一次，并独立回读")
+    visibility = run.add_mutually_exclusive_group()
+    visibility.add_argument("--show-browser", action="store_true", help="显示 Chrome 窗口（默认；兼容旧命令）")
+    visibility.add_argument("--headless", action="store_true", help="仅复用现有媒体并自动提交时允许后台运行")
     run.add_argument("--verify-range", help="已知新增卡的全牌组序号时，用 N-M 范围导出做独立回读")
     return parser.parse_args()
 
@@ -270,6 +366,13 @@ def main():
     except ModuleNotFoundError as exc:
         raise RuntimeError("此路线需要当前 Python 环境的 Playwright，以及本机 Chrome。离线 TXT 命令不需要。") from exc
     if args.action == "run":
+        if args.create_target and (not args.commit or args.headless):
+            raise ValueError("--create-target 须在可见 Chrome 中与 --commit 一起使用。")
+        if args.create_target and (not args.target_name.strip() or args.target_name.strip() != args.target_name
+                                   or any(c in args.target_name for c in "\r\n")):
+            raise ValueError("新建牌组名称不能为空、不能换行或带首尾空白。")
+        if args.headless and (args.apkg or not args.commit):
+            raise ValueError("--headless 仅用于复用现有媒体且带 --commit 的流程；APKG 上传或手动预览需要可见窗口。")
         if args.target_url:
             web_url(args.target_url, editor=True)
         web_url(args.library_url)
@@ -280,6 +383,8 @@ def main():
         files = [check_apkg(p) for p in args.apkg or []]
         if len({p.stem.casefold() for p in files}) != len(files):
             raise ValueError("APKG 文件名（不含后缀）不可重复。")
+        if args.create_target and any(p.stem.casefold() == args.target_name.casefold() for p in files):
+            raise ValueError("中转与新建目标不能同名。")
         target_path = urlparse(args.target_url).path if args.target_url else None
         if args.target_name in (args.source_name or []):
             raise ValueError("中转牌组与目标牌组不能同名。")
@@ -290,25 +395,39 @@ def main():
             raise ValueError("超时秒数须为正，且模板须含媒体占位符。")
         args.run_dir.mkdir(parents=True, exist_ok=False)
         proof = args.run_dir / "run.log"
+        timings = {}
+        started = perf_counter()
         def record(event):
             print(event, flush=True)
             with proof.open("a", encoding="utf-8") as f:
                 f.write(event + "\n")
+        def mark(stage):
+            timings[stage] = round(perf_counter() - started, 3)
+            record(f"计时 {stage}：{timings[stage]:.3f} 秒（累计）")
 
+    background = args.action == "run" and args.headless
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(str(args.profile), channel="chrome",
-                                                  headless=False, accept_downloads=True)
+                                                  headless=background, accept_downloads=True)
         ctx.set_default_timeout(15_000)
         try:
             if args.action == "login":
                 library(ctx, HOME_URL)
                 input("检测到墨墨牌库登录。按 Enter 关闭浏览器并保留此登录状态。")
                 return
-            lib = library(ctx, args.library_url)
-            dest = (open_editor(ctx, args.target_url, args.target_name) if args.target_url
-                    else open_named_editor(lib, args.target_name))
-            target_path = urlparse(dest.url).path
-            record(f"已确认目标牌组 {args.target_name}：{dest.url}")
+            lib = library(ctx, args.library_url, interactive=not background)
+            mark("library")
+            if args.create_target:
+                match = named_folder(lib, args.target_name, 15_000, allow_missing=True)
+                if match or library_row(lib, args.target_name).count():
+                    raise ValueError(f"已存在目标牌组「{args.target_name}」；不重复新建。")
+                dest = None
+            else:
+                dest = (open_editor(ctx, args.target_url, args.target_name) if args.target_url
+                        else open_named_editor(lib, args.target_name))
+                target_path = urlparse(dest.url).path
+                record(f"已确认目标牌组 {args.target_name}：{dest.url}")
+                mark("target_ready")
             refs = {}
             n = len(files or args.source_url or args.source_name or args.exported_txt)
             for i in range(n):
@@ -318,7 +437,9 @@ def main():
                 else:
                     if files:
                         record(f"准备上传 {files[i].name}；中断后先检查官网，勿盲目重试。")
+                        lib.bring_to_front()
                         source = upload_apkg(lib, files[i], args.upload_timeout * 1000)
+                        mark(f"apkg_{i+1}")
                     elif args.source_name:
                         source = open_named_editor(lib, args.source_name[i])
                     else:
@@ -336,28 +457,40 @@ def main():
             output = fill_refs(template, refs)
             payload, expected = preview_text(output)
             new_text(args.run_dir / "filled.txt", payload + "\n")
+            mark("export_and_fill")
             if args.commit:
                 titles = submit_titles(payload)
-                before = submit_baseline(dest, titles)
+                before = 0 if args.create_target else submit_baseline(dest, titles)
                 if range_match:
                     lower = int(range_match[1])
                     upper = int(range_match[2] or range_match[1])
                     if upper - lower + 1 != expected or upper > before + expected:
                         raise ValueError("回读范围须对应本批卡数，且不得超出预计总卡数。")
-            dest.bring_to_front()
+            if args.create_target:
+                dest = create_target(lib, args.target_name)
+                mark("target_ready")
+            if not background:
+                dest.bring_to_front()
             import_preview(dest, payload, expected)
+            mark("preview")
             if args.commit:
                 record(f"提交前已确认目标为 {args.target_name}（现有 {before} 张），预览 {expected} 张；仅提交一次。")
                 try:
                     dest.get_by_role("button", name="导入", exact=True).click()
                     dest.get_by_text("取消导入", exact=True).wait_for(state="hidden", timeout=25_000)
+                    if args.create_target:
+                        dest.wait_for_url(re.compile(r"^https://www\.markji\.com/deck/editor/(?!new$)[A-Za-z0-9_-]+$"))
+                        web_url(dest.url, editor=True)
+                    mark("submitted")
                     verify_submitted(ctx, dest.url, args.target_name, before, titles, record,
                                      verify_range=args.verify_range,
-                                     verify_path=args.run_dir / "verified-cards.txt", payload=payload)
+                                     verify_path=args.run_dir / "verified-cards.txt", payload=payload,
+                                     new_target=args.create_target)
                 except Exception as exc:
                     record("提交或回读未完全确认。不要重跑；先在目标牌组检查是否已产生卡片。")
                     raise RuntimeError("提交或回读结果不完整；未重试。") from exc
                 record(f"已回读确认本次导入 {expected} 张卡。")
+                mark("verified")
             else:
                 record(f"网页预览确认 {expected} 张卡；脚本未点击最终导入。")
                 input("如确认无误，请在网页点「导入」；操作完毕或要放弃后，按 Enter 关闭。")

@@ -1,6 +1,9 @@
 import importlib.util
+import subprocess
+import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent / "cli.py"
@@ -25,6 +28,26 @@ class CliTests(unittest.TestCase):
         with patch.object(MODULE, "run", return_value=1) as run:
             self.assertEqual(MODULE.main(["finalize", "x.txt", "--member", "pro"]), 1)
         self.assertEqual(run.call_args.args[1], ["x.txt", "--member", "pro"])
+
+
+    def test_finalize_rejects_split_container_header_then_accepts_adjacent(self):
+        body = "\n\n### 热学\n正面\n---\n答案\n===\n"
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "cards.txt"
+            command = [sys.executable, "-B", str(SCRIPT), "finalize", str(source),
+                       "--member", "pro", "--require-answer-line"]
+            bad = "牌组名称：测试\r\n \r\n牌组简介：" + body
+            source.write_bytes(bad.encode("utf-8"))
+            rejected = subprocess.run(command, cwd=tmp, capture_output=True, encoding="utf-8")
+            self.assertEqual(rejected.returncode, 1, rejected.stdout)
+            self.assertIn('"code": "metadata_not_adjacent"', rejected.stderr)
+            self.assertIn('"line": 3', rejected.stderr)
+            self.assertEqual(source.read_bytes(), bad.encode("utf-8"))
+            source.write_bytes(("牌组名称：测试\n牌组简介：" + body).encode("utf-8"))
+            accepted = subprocess.run(command, cwd=tmp, capture_output=True, encoding="utf-8")
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertIn("web-paste.txt", accepted.stdout)
+            self.assertNotIn("粘贴 TXT，", accepted.stdout)
 
 
 if __name__ == "__main__":
