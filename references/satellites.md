@@ -86,6 +86,16 @@
       "marketplace_listing": null,
       "version_url": "https://raw.githubusercontent.com/Cognifair/memo-cardlink/main/version.json"
     }
-  ]
+  ],
+  "series_self": {
+    "id": "memo-txt",
+    "name": "墨记文档导入 Memo-TXT",
+    "capability": "TXT 容器格式、分卡校验与图片回填",
+    "install_source": "github_public_repository",
+    "repository_url": "https://github.com/Cognifair/memo-txt",
+    "repository_branch": "main",
+    "marketplace_listing": null,
+    "version_url": "https://raw.githubusercontent.com/Cognifair/memo-txt/main/version.json"
+  }
 }
 ```

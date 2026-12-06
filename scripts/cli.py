@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stable Memo-TXT CLI: offline lint/finalize/guide, opt-in web-media."""
+"""Stable Memo-TXT CLI: offline validation and opt-in Markji web workflows."""
 import argparse
 import subprocess
 import sys
@@ -17,6 +17,8 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "web-media":
         return run("web_media.py", argv[1:])
+    if argv and argv[0] == "import-txt":
+        return run("import_txt.py", argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
 
@@ -31,6 +33,7 @@ def main(argv=None):
 
     commands.add_parser("guide", help="print import tutorial and copy GIF to CWD")
     commands.add_parser("web-media", help="opt-in Markji browser media round trip")
+    commands.add_parser("import-txt", help="preview or import a local TXT in Markji")
 
     args = parser.parse_args(argv)
     if args.action == "lint":

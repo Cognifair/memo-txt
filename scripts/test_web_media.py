@@ -2,6 +2,7 @@ from pathlib import Path
 import importlib.util
 import tempfile
 import unittest
+from unittest.mock import Mock
 import sys
 
 import web_media as m
@@ -95,6 +96,20 @@ NEW_DECK_PAGE = """<h1 onclick="editor.hidden=false">未命名牌组</h1>
 
 
 class ProbeTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "optional Playwright not installed")
+    def test_text_import_menu_retry_stops_without_final_submit(self):
+        from playwright.sync_api import TimeoutError
+
+        page = Mock()
+        item = page.get_by_text.return_value
+        item.is_visible.return_value = False
+        item.wait_for.side_effect = TimeoutError("menu not ready")
+        with self.assertRaisesRegex(RuntimeError, "未点击最终导入"):
+            m.open_text_import(page)
+        self.assertEqual(page.get_by_role.return_value.click.call_count, 2)
+        item.click.assert_not_called()
+        self.assertEqual(page.get_by_role.call_count, 1)
+
     def test_reference_mapping_and_boundaries(self):
         refs = m.media_refs(EXPORT)
         self.assertEqual(refs, {"IMG_001": "[Pic#ID/abcAz#]", "AUD_001": "[Audio#ID/defZz#]"})

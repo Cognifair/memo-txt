@@ -1,12 +1,14 @@
 """Markji's visible web workflow. No API keys or private endpoints."""
 
 import argparse
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
 import sys
 from time import perf_counter
 from urllib.parse import urlparse
+from login_handoff import AccountGuard, account_arg, browser_context
 
 
 HOME_URL = "https://www.markji.com/decks"
@@ -259,11 +261,30 @@ def export_txt(page, path, selected_range=None):
     download.save_as(str(path))
 
 
+def open_text_import(page):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    toggle = page.get_by_role("button", name=re.compile("批量制卡"))
+    item = page.get_by_text("从文本导入", exact=True)
+    for attempt in range(2):
+        try:
+            if not item.is_visible():
+                toggle.click(timeout=8_000)
+                item.wait_for(state="visible", timeout=3_000 if attempt == 0 else 8_000)
+            break
+        except PlaywrightTimeout as exc:
+            if attempt == 1:
+                raise RuntimeError("「批量制卡」菜单未展开或未显示「从文本导入」；已停止，未点击最终导入。") from exc
+    try:
+        item.click(timeout=8_000)
+    except PlaywrightTimeout as exc:
+        raise RuntimeError("已找到「从文本导入」但未能打开预览；未点击最终导入。") from exc
+
+
 def import_preview(page, text, count):
     from playwright.sync_api import expect
 
-    page.get_by_role("button", name=re.compile("批量制卡")).click()
-    page.get_by_text("从文本导入", exact=True).click()
+    open_text_import(page)
     for marker in ("###", "===", "---"):
         radio = page.get_by_role("radio", name=marker, exact=True)
         if not radio.is_checked():
@@ -273,17 +294,39 @@ def import_preview(page, text, count):
     expect(page.get_by_role("button", name="导入", exact=True)).to_be_enabled(timeout=60_000)
 
 
+_HEADING = re.compile(r"\[P#H1(?:,center)?#(.+)\]")
+_HEADING_PART = re.compile(r"\[T#(?:B(?:,![0-9a-fA-F]{6})?|![0-9a-fA-F]{6})#([^\[\]{}<>]+)\]|([^\[\]{}<>]+)")
+
+
+def visible_submit_title(line):
+    """Extract visible text only from known single-line title syntax."""
+    heading = _HEADING.fullmatch(line)
+    if heading:
+        body = heading[1]
+        parts = []
+        offset = 0
+        while offset < len(body):
+            part = _HEADING_PART.match(body, offset)
+            if not part:
+                return ""
+            parts.append(part[1] if part[1] is not None else part[2])
+            offset = part.end()
+        line = "".join(parts)
+    elif re.search(r"[\[\]{}<>]", line):
+        return ""
+    return " ".join(re.sub(r"[\u200b\u00ad]", "", line).split())
+
+
 def submit_titles(text):
     titles = []
-    for block in card_blocks(text):
+    for index, block in enumerate(card_blocks(text), 1):
         lines = [line.strip() for line in block.splitlines()
                  if line.strip() and not line.startswith("###")]
-        title = lines[0] if lines else ""
-        if not title or re.search(r"[\[\]{}]", title):
-            raise ValueError("自动提交要求每张卡的第一行是可核对的纯文本题面。")
+        line = lines[0] if lines else ""
+        title = visible_submit_title(line) if line != "---" else ""
+        if not title:
+            raise ValueError(f"Memo-TXT 本地提交预检：第 {index} 张的题面首行无法可靠提取可见标题；请去掉 --commit，仅运行预览。")
         titles.append(title)
-    if len(titles) != len(set(titles)):
-        raise ValueError("自动提交要求本批题面唯一。")
     return titles
 
 
@@ -293,14 +336,15 @@ def count_pattern(count=None):
 
 
 def title_match(page, title):
-    return page.locator("main p:visible").and_(page.get_by_text(title, exact=True))
+    # A styled heading may render as a heading or a nested inline span, not a p.
+    return page.locator("main :visible").and_(page.get_by_text(title, exact=True))
 
 
 def submit_baseline(page, titles):
     counter = page.locator("header").get_by_text(count_pattern())
     counter.wait_for()
     before = int(count_pattern().search(counter.inner_text())[1].replace(",", ""))
-    if any(title_match(page, title).count() for title in titles):
+    if any(title_match(page, title).count() for title in dict.fromkeys(titles)):
         raise ValueError("目标页面已发现相同的测试题面；未提交，避免重复。")
     return before
 
@@ -352,6 +396,7 @@ def parse():
     run.add_argument("--run-dir", type=Path, required=True, help="新建的结果目录，不能已存在")
     run.add_argument("--upload-timeout", type=int, default=300, help="每包处理等待秒数")
     run.add_argument("--commit", action="store_true", help="预览核对后真的提交一次，并独立回读")
+    run.add_argument("--handoff-account", type=account_arg, help="用临时 Chrome 手动登录，核对官网账号标识后继续")
     visibility = run.add_mutually_exclusive_group()
     visibility.add_argument("--show-browser", action="store_true", help="显示 Chrome 窗口（默认；兼容旧命令）")
     visibility.add_argument("--headless", action="store_true", help="仅复用现有媒体并自动提交时允许后台运行")
@@ -366,6 +411,9 @@ def main():
     except ModuleNotFoundError as exc:
         raise RuntimeError("此路线需要当前 Python 环境的 Playwright，以及本机 Chrome。离线 TXT 命令不需要。") from exc
     if args.action == "run":
+        if args.handoff_account and (not args.commit or args.headless
+                                     or any(arg == "--profile" or arg.startswith("--profile=") for arg in sys.argv[1:])):
+            raise ValueError("--handoff-account 须与可见 --commit 同用，不复用 --profile。")
         if args.create_target and (not args.commit or args.headless):
             raise ValueError("--create-target 须在可见 Chrome 中与 --commit 一起使用。")
         if args.create_target and (not args.target_name.strip() or args.target_name.strip() != args.target_name
@@ -406,15 +454,18 @@ def main():
             record(f"计时 {stage}：{timings[stage]:.3f} 秒（累计）")
 
     background = args.action == "run" and args.headless
-    with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(str(args.profile), channel="chrome",
-                                                  headless=background, accept_downloads=True)
+    with sync_playwright() as p, ExitStack() as session:
+        account = getattr(args, "handoff_account", None)
+        ctx = session.enter_context(browser_context(p, args.profile, expected_account=account, headless=background))
         ctx.set_default_timeout(15_000)
         try:
             if args.action == "login":
                 library(ctx, HOME_URL)
                 input("检测到墨墨牌库登录。按 Enter 关闭浏览器并保留此登录状态。")
                 return
+            guard = AccountGuard(ctx, account, record) if account else None
+            if guard:
+                guard.wait_for_login()
             lib = library(ctx, args.library_url, interactive=not background)
             mark("library")
             if args.create_target:
@@ -436,6 +487,8 @@ def main():
                     new_text(dest_file, read_txt(args.exported_txt[i]))
                 else:
                     if files:
+                        if guard:
+                            guard.before_write("上传中转 APKG 前")
                         record(f"准备上传 {files[i].name}；中断后先检查官网，勿盲目重试。")
                         lib.bring_to_front()
                         source = upload_apkg(lib, files[i], args.upload_timeout * 1000)
@@ -460,6 +513,8 @@ def main():
             mark("export_and_fill")
             if args.commit:
                 titles = submit_titles(payload)
+                if len(titles) != len(set(titles)) and not (args.create_target or range_match):
+                    raise ValueError("媒体路线的同名题面须使用导出回读（--verify-range 或 --create-target）。")
                 before = 0 if args.create_target else submit_baseline(dest, titles)
                 if range_match:
                     lower = int(range_match[1])
@@ -467,6 +522,8 @@ def main():
                     if upper - lower + 1 != expected or upper > before + expected:
                         raise ValueError("回读范围须对应本批卡数，且不得超出预计总卡数。")
             if args.create_target:
+                if guard:
+                    guard.before_write("新建目标前")
                 dest = create_target(lib, args.target_name)
                 mark("target_ready")
             if not background:
@@ -474,6 +531,8 @@ def main():
             import_preview(dest, payload, expected)
             mark("preview")
             if args.commit:
+                if guard:
+                    guard.before_write("提交媒体 TXT 前")
                 record(f"提交前已确认目标为 {args.target_name}（现有 {before} 张），预览 {expected} 张；仅提交一次。")
                 try:
                     dest.get_by_role("button", name="导入", exact=True).click()
@@ -495,7 +554,7 @@ def main():
                 record(f"网页预览确认 {expected} 张卡；脚本未点击最终导入。")
                 input("如确认无误，请在网页点「导入」；操作完毕或要放弃后，按 Enter 关闭。")
         finally:
-            ctx.close()
+            session.close()
 
 
 if __name__ == "__main__":

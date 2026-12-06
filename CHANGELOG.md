@@ -2,6 +2,20 @@
 
 遵循语义化版本：修 bug → patch，新增能力 → minor，改变契约 → major。
 
+## v1.4.11 — 2026-12-06
+
+影响面：memo-txt(SKILL.md, README.md, agents/openai.yaml, references/cli-contract.md, references/satellite-framework.md, references/series-sync.md, references/satellites.md, references/card-length-policy.json, scripts/check_updates.py, scripts/card_limits.py, scripts/import_txt.py, scripts/login_handoff.py, scripts/web_media.py, scripts/cli.py, scripts/test_*.py, version.json)
+
+### 新增
+
+- 新增 `import-txt` 入口：默认只预览，目标牌组未明确时先询问；选目标不等于授权正式导入。
+- 新增手动登录后的导入交接与卡长策略/逻辑，支持已授权导入在登录后继续。
+- 统一 S0 系列同步入口到 `references/series-sync.md`，新增只读更新检查与测试。
+
+### 修复
+
+- `web-media` 的鉴权、预览与导入边界同步更新；不把本地预览当正式导入。
+
 ## v1.4.2 — 2026-12-01
 
 影响面：memo-txt(SKILL.md, CHANGELOG.md, references/container-format.md, references/import-guide.md, scripts/finalize_txt.py, scripts/import_guide.py, scripts/lint_txt.py, scripts/test_cli.py)

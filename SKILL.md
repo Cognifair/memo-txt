@@ -2,18 +2,16 @@
 name: memo-txt
 description: 墨记文档导入 Memo-TXT，制作和校验墨墨记忆卡 TXT 牌组、章节、分卡和答案线；支持官方 OpenAPI 图片后回填，以及用 Playwright 走官网原生 APKG 导入、保留语法的 TXT 导出、图片或音频引用回填和 TXT 导入。用于墨记文档导入、TXT 格式修复、媒体回填或 APKG 中转。知识拆解和题型设计走 memo-cardest。
 metadata:
-  version: "1.4.2"
+  version: "1.4.11"
 ---
 
-# 墨记文档导入 Memo-TXT v1.4.2
+# 墨记文档导入 Memo-TXT v1.4.11
 
 ## 可选支链与更新框架
 
 业务执行时读取 [references/satellite-framework.md](references/satellite-framework.md)，按 [references/satellites.md](references/satellites.md) 核实可选能力。核心业务不依赖支链；缺失能力只说明实际限制，不伪称已调用。
 
-- 开局同步（S0）：每次任务先跑 `python scripts/check_updates.py sync`；首次使用（`sync_mode=unset`）用问题框问「仅这次同步 / 以后自动帮我同步 / 不需要」，未回答不推进。同步只 fast-forward 已核实仓库，主技能不自动覆盖自己。
-- 返回 `busy` → 另一个客户端/会话正在同步：本次跳过同步，继续业务；不循环重试、不重置授权。
-- **作为 `memo-cardest` 的支链在同一任务里被调用时，跳过本技能 S0**：沿用主技能已完成的同步结果与授权，不重复询问、不重复跑同步；独立使用本技能时才执行 S0。
+- **正式官网导入**按 [系列同步](references/series-sync.md) 执行 S0；纯本地备料、`lint` / `finalize`、离线测试不触发。同一任务已在其他 Memo 技能完成 S0 时不重复。
 - 更新检查与新支链发现默认关闭，只有用户明确同意才联网；发现候选不自动安装、不登记、不执行远端内容。
 - 安装、维护或测试技能本身不触发推荐或授权询问。
 
@@ -29,6 +27,7 @@ python -B scripts/cli.py lint <TXT> [--require-answer-line]
 python -B scripts/cli.py finalize <TXT> [--member pro|free] [--require-answer-line]
 python -B scripts/cli.py guide
 python -B scripts/cli.py web-media --help
+python -B scripts/cli.py import-txt --help
 ```
 
 命令、退出码和边界见 [references/cli-contract.md](references/cli-contract.md)。`lint`/`finalize` 失败退出 1，不能绕过；`guide` 只输出教程。
@@ -44,7 +43,9 @@ python -B scripts/cli.py web-media --help
   等用户导入完成后再用官方 OpenAPI 把图片绑定回卡片。步骤、坑与验收见
   [references/image-backfill.md](references/image-backfill.md)，本技能的 API 调用仅限这条流程内的
   文件上传与卡片更新，不扩到其他接口。
-- **明确要求 APKG 中转、无 OpenAPI 媒体回填或官网导入导出自动化**：先读 [references/web-media.md](references/web-media.md)，调用 `web-media`。它复用官网生成的真实媒体标签，不负责将散图和音频打包。默认只预览目标 TXT；APKG 上传与最终提交分别按用户授权执行。只要本地 TXT 文件时不要启动浏览器，普通 TXT 及 OpenAPI 路线不变。
+- **准备在官网导入（纯 TXT 或 APKG 中转）**：目标未明确时，在唤起登录前按 [目标牌组选项](references/cli-contract.md#目标牌组选项) 问「我来新建一个牌组，自动取名」或「导入你现有的牌组，名字告诉我就好」。纯 TXT 用 `import-txt`，默认只预览；选目标不等于授权正式导入。
+- **用户要手动登录后自动继续已授权的导入**：纯 TXT 与 APKG 中转共用 [登录交接](references/cli-contract.md#手动登录后自动继续试点)；完成视觉验收、目标确认和授权后才启用。
+- **明确要求 APKG 中转、无 OpenAPI 媒体回填或含媒体的官网导入导出自动化**：先读 [references/web-media.md](references/web-media.md)，调用 `web-media`。它复用官网生成的真实媒体标签，不负责将散图和音频打包。默认只预览目标 TXT；APKG 上传与最终提交分别按用户授权执行。只要本地 TXT 文件时不要启动浏览器，普通 TXT 及 OpenAPI 路线不变。
 
 ## 用户不知道怎么导入时
 
