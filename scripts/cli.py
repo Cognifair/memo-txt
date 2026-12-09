@@ -19,6 +19,8 @@ def main(argv=None):
         return run("web_media.py", argv[1:])
     if argv and argv[0] == "import-txt":
         return run("import_txt.py", argv[1:])
+    if argv and argv[0] == "bulk-edit":
+        return run("bulk_edit.py", argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
 
@@ -34,6 +36,7 @@ def main(argv=None):
     commands.add_parser("guide", help="print import tutorial and copy GIF to CWD")
     commands.add_parser("web-media", help="opt-in Markji browser media round trip")
     commands.add_parser("import-txt", help="preview or import a local TXT in Markji")
+    commands.add_parser("bulk-edit", help="edit existing cards via the website's native Excel workflow")
 
     args = parser.parse_args(argv)
     if args.action == "lint":

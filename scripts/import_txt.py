@@ -6,20 +6,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from card_limits import limits_for
+from creator_handoff import file_sha, require_txt_receipt, sha
 from lint_txt import lint_text
 from login_handoff import AccountGuard, account_arg, browser_context
 from web_media import (
-    DEFAULT_PROFILE, HOME_URL, SLOT, card_blocks, count_pattern, create_target, export_txt,
-    import_preview, library, library_row, named_folder, open_editor,
-    open_named_editor, preview_text, read_txt, submit_titles,
-    web_url,
+    DEFAULT_PROFILE, HOME_URL, SLOT, card_bodies, count_pattern, create_target, export_txt,
+    has_local_media, import_preview, library, library_row, named_folder, open_editor,
+    open_named_editor, preview_text, read_txt, web_url,
 )
-
-
-def card_bodies(payload):
-    # Ignore file/container markers, not card text, markup, or internal line breaks.
-    return [re.sub(r"(?m)^###[ \t]*[^\n]+\n?", "", block).strip("\n")
-            for block in card_blocks(payload)]
 
 
 def export_bodies(page, expected):
@@ -42,16 +36,37 @@ def verify_batch(before, after, batch):
         raise ValueError("无法在回读中唯一定位有序新增正文；同名卡也必须逐卡对应。")
 
 
-def existing_count(page):
-    counter = page.locator("header").get_by_text(count_pattern())
-    counter.wait_for(timeout=15_000)
-    return int(count_pattern().search(counter.inner_text(timeout=15_000))[1].replace(",", ""))
+def existing_count(page, *, timeout=15_000):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    pattern = count_pattern()
+    counter = page.locator("header").get_by_text(pattern).and_(page.locator(":visible"))
+    # A loaded desktop caption renders the update time even for zero cards,
+    # but renders the count only when nonzero. A narrow caption hides even a
+    # nonzero count, so it cannot be used to infer an empty deck.
+    updated = page.locator("span:visible").filter(has_text=re.compile(r"^\s*(?:最近更新|修改)[：:]\s*\S"))
+    full_caption = page.locator("header .deck-caption-summary:not(.deck-caption-narrow):visible").filter(has=updated)
+    message = "未能确认目标牌组的卡片数或完整的空牌组状态。"
+    try:
+        counter.or_(full_caption).first.wait_for(timeout=timeout)
+    except PlaywrightTimeout as exc:
+        raise ValueError(message) from exc
+
+    counts = counter.all_text_contents()
+    if len(counts) == 1 and (match := pattern.search(counts[0])):
+        return int(match[1].replace(",", ""))
+    if not counts:
+        captions = full_caption.all_text_contents()
+        # textContent also sees hidden or unparseable count labels.
+        if len(captions) == 1 and "卡片数" not in captions[0]:
+            return 0
+    raise ValueError(message)
 
 
-def prepare(path, member, target_name, commit):
+def prepare(path, member, target_name, *, raw=None):
     if not path.is_file() or path.suffix.lower() != ".txt":
         raise ValueError("请提供已有的 .txt 文件。")
-    text = read_txt(path)
+    text = read_txt(path) if raw is None else raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     limits = limits_for(member)
     result = lint_text(text, char_limit=limits["hard"], warn_limit=limits["soft"])
     for warning in result["warnings"]:
@@ -61,15 +76,19 @@ def prepare(path, member, target_name, commit):
             f"第 {item['line']} 行 {item['message']}" for item in result["errors"]))
     if result["deck_name"] != target_name:
         raise ValueError("TXT 文件头的牌组名与 --target-name 不同，未打开浏览器。")
-    if SLOT.search(text):
-        raise ValueError("TXT 仍含媒体占位符；本命令不做中转或回填。")
+    if SLOT.search(text) or has_local_media(text):
+        raise ValueError("TXT 仍含本地媒体占位符；本命令不做中转或回填。")
     payload, expected = preview_text(text)
     if expected != result["card_count"]:
         raise ValueError("网页粘贴稿和本地 TXT 的卡数不一致。")
-    return payload, expected, submit_titles(payload) if commit else []
+    return payload, expected
 
 
-def run_import(ctx, args, payload, expected, titles, *, record=print, pause=input, guard=None):
+def run_import(ctx, args, payload, expected, *, record=print, pause=input, guard=None, verify_handoff=None):
+    if args.commit:
+        if verify_handoff is None:
+            raise ValueError("缺少检查平台写前回执，未开始官网导入。")
+        verify_handoff()
     lib = library(ctx, HOME_URL)
     creating = getattr(args, "create_target", False)
     if creating:
@@ -77,6 +96,7 @@ def run_import(ctx, args, payload, expected, titles, *, record=print, pause=inpu
             raise ValueError("牌库已有同名牌组，未创建；请核对后指定已有牌组。")
         if guard:
             guard.before_write("新建目标前")
+        verify_handoff()
         try:
             dest = create_target(lib, args.target_name)
         except Exception as exc:
@@ -125,6 +145,7 @@ def run_import(ctx, args, payload, expected, titles, *, record=print, pause=inpu
         return
     if guard:
         guard.before_write("提交 TXT 前")
+    verify_handoff()
     try:
         dest.get_by_role("button", name="导入", exact=True).click()
         dest.get_by_text("取消导入", exact=True).wait_for(state="hidden", timeout=25_000)
@@ -151,6 +172,7 @@ def main(argv=None):
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--commit", action="store_true", help="预览通过后提交一次，独立导出核对正文")
     actions.add_argument("--check-only", action="store_true", help="只检查本地文件，不启动浏览器")
+    parser.add_argument("--receipt", type=Path, help="当前成品的 txt-import 检查平台回执；--commit 必填")
     parser.add_argument("--no-wait", action="store_true", help="预览成功后立即关闭，不等待 Enter")
     parser.add_argument("--create-target", action="store_true", help="另行授权新建同名空牌组，须与 --commit 同用")
     args = parser.parse_args(argv)
@@ -159,6 +181,8 @@ def main(argv=None):
         parser.error("--handoff-account 须与 --commit 同用，不复用 --profile。")
     if args.create_target and (not args.commit or args.target_url):
         parser.error("--create-target 必须与 --commit 同用，且不能指定 --target-url。")
+    if args.commit and not args.receipt:
+        parser.error("--commit 必须指定已交接给用户的 --receipt；回执不代替实际提交授权。")
     if args.create_target and (not args.target_name.strip() or args.target_name.strip() != args.target_name
                                or any(c in args.target_name for c in "\r\n")):
         parser.error("新建牌组名称不能为空、不能换行或带首尾空白。")
@@ -166,8 +190,26 @@ def main(argv=None):
         web_url(args.target_url, editor=True)
         if args.target_url.split("?", 1)[0].endswith("/new"):
             parser.error("--target-url 必须指向已有牌组。")
-    payload, expected, titles = prepare(args.path, args.member, args.target_name, args.commit)
+    raw = args.path.read_bytes() if args.path.is_file() else None
+    payload, expected = prepare(args.path, args.member, args.target_name, raw=raw)
     print(f"本地 TXT 校验通过：{expected} 张卡。", flush=True)
+
+    def current_handoff():
+        digest = sha(raw)
+        if file_sha(args.path) != digest:
+            raise ValueError("TXT 在验收后变化，未继续提交；请重新验收当前文件。")
+        return require_txt_receipt(args.receipt, txt_sha=digest, count=expected)
+
+    if args.receipt:
+        url, vetted = current_handoff()
+        if card_bodies(vetted) != card_bodies(payload):
+            raise ValueError("已验收网页粘贴稿与最终 TXT 正文不一致；未打开浏览器。")
+        payload = vetted
+        print(f"同批检查平台可达：{url}", flush=True)
+
+    def verify_handoff():
+        if current_handoff()[1] != payload:
+            raise ValueError("已验收网页粘贴稿在准备期间变化，未继续提交。")
     if args.check_only:
         return
     from playwright.sync_api import sync_playwright
@@ -178,7 +220,8 @@ def main(argv=None):
         guard = AccountGuard(ctx, args.handoff_account, record) if args.handoff_account else None
         if guard:
             guard.wait_for_login()
-        run_import(ctx, args, payload, expected, titles, record=record, guard=guard)
+        run_import(ctx, args, payload, expected, record=record, guard=guard,
+                   verify_handoff=verify_handoff if args.commit else None)
 
 
 if __name__ == "__main__":

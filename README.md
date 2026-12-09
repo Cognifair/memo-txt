@@ -2,7 +2,7 @@
 
 > 🌐 [墨卡大师 · 专业制卡工作流](https://moka-master.app.workbuddy.host/?sharecode=ZYHGDS4GEB)
 
-专注墨墨记忆卡（Markji）TXT 导入文档：组织 UTF-8 TXT、校验章节与分卡；也支持 OpenAPI 图片后回填，以及官网 APKG 中转后用 TXT 复用图片和音频引用。
+专注墨墨记忆卡（Markji）TXT 导入与无 OpenAPI 的批量改卡：编排并校验 TXT、用官网 APKG 中转复用媒体，或用官网 Excel 批量修改已有卡正文。
 
 调用名：`$memo-txt`。版本以 [SKILL.md](SKILL.md) 的 `metadata.version` 和 [version.json](version.json) 为准。
 
@@ -15,9 +15,12 @@ python -B scripts/cli.py lint <TXT> [--require-answer-line]
 python -B scripts/cli.py finalize <TXT> [--member pro|free] [--require-answer-line]
 python -B scripts/cli.py guide
 python -B scripts/cli.py web-media --help
+python -B scripts/cli.py bulk-edit --help
 ```
 
 完整退出码与边界见 [references/cli-contract.md](references/cli-contract.md)。
+
+改旧卡时走[官网 Excel 批量修改](references/excel-bulk-edit.md)：以官方导出为基线，按原卡 ID 改指定内容。替换已有图可按[换图试点](references/excel-image-replace.md)取中转引用，目标牌组不上传占位稿。先验收、交检查平台和确认，再上传；随后重新导出核对。普通 TXT 导入仍只新增卡。
 
 ## 核心格式
 
@@ -51,14 +54,13 @@ H2O
 
 ## TXT + 图片：先导入，后回填
 
-卡片里有表格或题干配图、但用户选择 TXT 路线时，不必改走整批 API 制卡：
+仅当明确指定「先手动导入 TXT、再用 OpenAPI 后补图」时，才用本节。一般 TXT 带随卡图片按下方官网 APKG 中转：
 
 1. 表格图交给 Memo-Canvas 渲染成透明 PNG，文件名即打标（如 `T02-中国教育史-2012-15-唐代儒学学校一览.png`）。
 2. TXT 的答案面写一行占位标记，独占一行、编号与资产号一致，例如 `[T#!90959b#表格图 T02]`；
    用的是现成的 `T#` 行内标签，不破坏卡片，结构校验照常通过。
-3. 交付 TXT + PNG 目录 + 资产清单（资产号 ↔ 卡片键）。
-4. 用户导入后：核对牌组卡片数 → 逐项上传文件 → 把标记整行替换成 `[Pic#ID/<file id>#]`，
-   其余内容逐字符不动 → 更新后回读。
+3. 验收标记稿并交检查平台，然后交付 TXT、PNG 和资产清单。
+4. 用户导入后，核对牌组卡片数；图片上传和实际改卡前分别验收与确认。只把标记整行替换成 `[Pic#ID/<file id>#]`，其余内容逐字符不动；更新后独立回读。
 5. 验收：占位标记残留数为 0、全部文件 ID 可解析、抽样（含「一卡多图」那张）与本地交付逐字符一致。
 
 细节、接口与已踩过的坑（尤其是「一卡多图必须每次重读最新正文，否则后写覆盖前写」）见
@@ -66,7 +68,7 @@ H2O
 
 ## 官网 APKG 中转
 
-用 Playwright 走官网导入 APKG、导出保留语法的 TXT，再按编号把图片和音频引用写进目标 TXT。默认只预览目标牌组，明确使用 `--commit` 才提交。
+先在本机逐卡验收、交检查平台，确认后才上传 APKG。用保留语法的导出按编号回填成品 TXT；最终稿重新验收和交接后，用户手动导入，或让脚本带当批有效回执提交。普通 TXT 不用中转，仍走同样的写前门禁。
 依赖、命令与验收边界见 [references/web-media.md](references/web-media.md)。
 
 ## 能做什么

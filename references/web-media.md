@@ -7,7 +7,7 @@
 - 使用已安装的 Python Playwright 和 Chrome。普通 TXT 离线命令不依赖它们。独立 Chrome 配置默认在应用数据目录 `Memo-TXT/MarkjiBrowserProfile`，不放进技能仓库或交付品。用户已有独立配置时，可用全局参数 `--profile <路径>` 复用；不要传入日用 Chrome 的配置目录。若看到登录或验证码，交给用户处理。
 - 输入是已打好的 APKG（每包严格小于 80 MB），或同账号已存在的中转牌组编辑页地址，或其「保留语法」导出的 TXT。此功能不生成 APKG、不切包。
 - 中转卡第一行只写唯一编号，如 `IMG_001` 或 `AUD_001`，每卡放一个对应媒体。跨包不能重复编号，APKG 文件名也不能重复。目标 TXT 中用 `{{IMG_001}}`、`{{AUD_001}}` 标出位置；图片占位从行首独占一行。只复用导出里的完整原生 Pic/Audio 标签，不猜 ID、不改大小写。
-- 确定目标牌组准确名称，优先用完整编辑页地址核对。不替用户挑同名牌组。目标可预先创建；仅当用户明确授权新建和提交时，才用 `--create-target --commit`。上传前确认文件和账号，提交前确认目标及范围。默认只预览；`--commit` 仅在用户明确授权自动导入时使用。
+- 沿用已选 TXT 手动/脚本。手动路线由用户操作官网上传/导入、交回保留语法的导出；脚本路线各阶段均须先交检查平台、再获对应授权。确定准确目标及同一墨墨账号，不替用户挑同名牌组，不读取 API 凭证。
 
 ## 命令
 
@@ -15,17 +15,18 @@
 
 ```text
 python -B scripts/cli.py web-media [--profile <独立配置>] login
-python -B scripts/cli.py web-media [--profile <独立配置>] run --apkg <APKG> --template <模板TXT> --target-url <目标编辑页URL> --target-name <准确牌组名> --run-dir <新结果目录>
+python -B scripts/cli.py web-media plan --template <模板TXT> --target-name <准确牌组名> --out <本地媒体预览TXT>
+python -B scripts/cli.py web-media [--profile <独立配置>] run --apkg <APKG> --template <模板TXT> --target-name <准确牌组名> --run-dir <新结果目录> --apkg-receipt <apkg-handoff.json> --fill-only
+python -B scripts/cli.py import-txt <新结果目录/filled.txt> --target-name <准确牌组名> --commit --receipt <txt-import-handoff.json>
 ```
 
-- 将 `--apkg` 换成 `--source-url <中转编辑页URL>` 可跳过上传；换成 `--exported-txt <原始TXT>` 可跳过上传和导出。可重复提供同类来源。也可用 `--source-name <准确中转牌组名>`；不用 `--target-url` 时按 `--target-name` 跨文件夹唯一定位。以 `--library-url <牌库或文件夹URL>` 指定起始列表。
-- `--apkg` 会选择文件、核对 APKG 确认框内的文件名并点击「导入」，真的创建中转牌组，即使没加 `--commit`。当前实现按文件名识别新牌组。同名或上传结果不确定，先检查牌库，找到已有中转牌组后按地址继续；不要盲目重传。
-- 任务默认在同一个可见 Chrome 窗口连续运行，`--show-browser` 仍兼容。使用 `--commit` 须先获得明确授权；不加则停在前台预览。仅复用已有媒体且明确授权自动提交时可加 `--headless`；APKG 上传不走无窗口模式。切换账号请用不同的独立 `--profile`，在 `login` 窗口由用户本人登录，不退出日常账号，不收集密码。
-- 脚本保存 `export-001.txt` 等原始导出、`filled.txt`（网页粘贴正文）和 `run.log`。准备粘贴时移除文件头和末尾 `===`，避免末尾标记被当作卡片正文；不改普通 TXT 文件容器的结尾规则。已生成的网页正文不是完整的 Memo-TXT 交付容器，不能直接按完整文件格式校验或冒称通过 `finalize`。
-- 预览须与预计张数一致，并等待平台校验完成；默认停在此处。开启 `--commit` 后仅点击一次，重新打开目标牌组核对新增数量及题面。脚本检查当前页面可见的同题面卡片，**不是全牌组去重**。若已知本批在整牌组中的准确序号，可附 `--verify-range 24-25`（示例），只导出对应范围核对题面和媒体标签。
-- 提交后等待或回读不完整，报告已证实的步骤，先只读核查，不重试。默认保留中转牌组，不删除、发布或修改来源卡片。不假定删除中转牌组后媒体仍有效，也不假定跨账号可用。
-- 新建目标时，省略 `--target-url`，追加 `--create-target --commit`，用 `--target-name` 指定未使用的准确名称。脚本检查重名、创建并命名空牌组、关闭标题浮层，再预览和提交。提交后单独打开新牌组，核对卡数并导出比对题面和媒体标签，证据在 `verified-cards.txt`。这不是图片实际渲染验收。
-- `run.log` 记录累计秒数：从本地输入准备和预检结束、启动 Chrome 前开始，不计素材制作；可分别看 APKG、导出回填、预览、提交和验证。
+1. **上传前。** `plan` 生成不可导入的本地投影，`MemoLocal_IMG_…` 映射到与 APKG 逐项核对过的本地图（交 Memo-Cardest `--media-manifest`）；音频检查资源和位置，线上播放另验。对照原材料逐卡实看，通过主技能 `deliver.py txt ... --purpose apkg --bind-input <模板TXT> --bind-input <APKG>` 交检查平台；多包按上传顺序重复绑定。取得本次中转上传确认后才执行。缺回执、模板/包变更或平台不可达，脚本不会唤起 Chrome 或上传。
+2. **只中转并回填。** `--apkg` 实际创建中转牌组，必须与 `--fill-only` 同用；不预览、建最终目标或提交 TXT。已有中转可用 `--source-url` 或 `--source-name` 取导出；已有 `--exported-txt` 加 `--fill-only` 可全离线回填。输出完整容器 `filled.txt`、日志和本次下载的原始导出。该阶段出现同名或结果不确定时先查牌库，若已有中转按地址续办；不要重传。
+3. **回填后重新验收再导入。** 对实际生成的完整 `filled.txt` 跑 `finalize`，逐卡复核真实标签与本地图，再用 `--purpose txt-import` 交同稿检查平台；确认最终导入后，手动由用户点、脚本由 `import-txt` 预览并核对完整回读正文。需要新建最终目标时另获授权，见 [CLI 契约](cli-contract.md#目标牌组选项)。
+
+兼容的 `web-media run` 官网预览不授权提交；`draft-web-paste.txt` 不是 Cardest 的已验收粘贴稿。复用现有中转时仍可用 `web-media run --commit --final-txt <上一轮filled.txt> --receipt <txt-import-handoff.json>`；本轮重新回填的字节必须与上一轮已验稿一致。此兼容模式仍按题面预检、去重、卡数及题面/媒体标签回读；需要完整正文回读或复杂标题用 `import-txt`。兼容模式可用 `--verify-range N-M` 核对已知精确范围；`--headless` 只用于此类已授权复用提交，不用来上传 APKG。提交或回读结果不明先只读核查，不重试。
+
+不猜 ID、不删中转牌组，不假定跨账号复用或删除后资源仍有效。切换登录会话用独立浏览器配置，由用户本人登录。
 
 ## 验收边界
 

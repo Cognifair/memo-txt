@@ -7,6 +7,20 @@ import sys
 
 import web_media as m
 
+
+class SubmitTitleTests(unittest.TestCase):
+    def test_plain_and_styled_identical_visible_titles_are_kept(self):
+        self.assertEqual(m.submit_titles("相同  题面\n===\n[P#H1#[T#B#相同 题面]]"),
+                         ["相同 题面", "相同 题面"])
+
+    def test_unsupported_media_submit_titles_still_stop(self):
+        for line in ("[P#UNKNOWN#题面]", "[P#H1#[F#1#题面]]", "[P#H1#[T#B#题面]", "[P#H1# ]",
+                     "[T#B,!ffffff,!!36b59d# 青底色块 ]"):
+            with self.subTest(line=line):
+                with self.assertRaisesRegex(ValueError, "本地提交预检.*仅运行预览"):
+                    m.submit_titles(f"### 第一章\n{line}\n---\n答案")
+
+
 TEMPLATE = """### 默认章节
 
 图片测试
@@ -154,9 +168,11 @@ class ProbeTests(unittest.TestCase):
             dest = m.open_editor(ctx, TARGET, "target")
             package = Path(temp) / "probe.apkg"
             package.touch()
-            source = m.upload_apkg(lib, package, 3000)
+            checker = Mock()
+            source = m.upload_apkg(lib, package, 3000, verify_handoff=checker)
+            self.assertEqual(checker.call_count, 3)
             with self.assertRaises(ValueError):
-                m.upload_apkg(lib, package, 3000)
+                m.upload_apkg(lib, package, 3000, verify_handoff=checker)
             saved = Path(temp) / "raw.txt"
             m.export_txt(source, saved)
             template = TEMPLATE

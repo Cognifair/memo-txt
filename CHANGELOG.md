@@ -2,6 +2,15 @@
 
 遵循语义化版本：修 bug → patch，新增能力 → minor，改变契约 → major。
 
+## v1.4.20 — 2026-12-09
+
+影响面：memo-txt(SKILL.md, README.md, agents/openai.yaml, references/cli-contract.md, references/series-sync.md, references/satellites.md, scripts/*.py, version.json)
+
+### 变更
+
+- 对齐系列同步框架与更新检查，统一 S0 入口和维护收尾路由。
+- 保留 import-txt、登录交接、卡长策略与 web-media 的既有业务契约。
+
 ## v1.4.11 — 2026-12-06
 
 影响面：memo-txt(SKILL.md, README.md, agents/openai.yaml, references/cli-contract.md, references/satellite-framework.md, references/series-sync.md, references/satellites.md, references/card-length-policy.json, scripts/check_updates.py, scripts/card_limits.py, scripts/import_txt.py, scripts/login_handoff.py, scripts/web_media.py, scripts/cli.py, scripts/test_*.py, version.json)
