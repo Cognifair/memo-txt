@@ -2,10 +2,10 @@
 name: memo-txt
 description: 墨记文档导入 Memo-TXT，制作和校验墨墨记忆卡 TXT；用 Playwright 完成官网 TXT 导入、APKG 媒体中转或 Excel 批量修改已有卡。用于 TXT 格式修复、媒体回填、无 OpenAPI 的原位改卡。知识拆解和题型设计走 memo-cardest。
 metadata:
-  version: "1.4.20"
+  version: "1.4.21"
 ---
 
-# 墨记文档导入 Memo-TXT v1.4.20
+# 墨记文档导入 Memo-TXT v1.4.21
 
 ## 可选支链与更新框架
 
@@ -46,7 +46,7 @@ python -B scripts/cli.py bulk-edit --help
   文件上传与卡片更新，不扩到其他接口。
 - **继承 G0 的方式**：上游已选「TXT 多模态手动导入」或「TXT 多模态脚本导入」就直接沿用，跨会话读取同批交接记录，不再问一次。只有直接调用且要导入、确实没选手动/脚本时才问；明确只交文件或预览则不问、不上传。新建卡按成卡媒体自动分流：需中转 → Anki/APKG；无须中转 → 普通 TXT，媒体不明先核对。
 - **成品硬门禁（手动、脚本、只交文件相同）**：定稿后由 AI 直接按 [Memo-Cardest G4](../memo-cardest/SKILL.md#g4-验收与交付) 全量取证、逐卡实看全部分段并对照来源，运行 `verify` 后用 `deliver.py` 交同稿检查平台链接。「我自己导」「不用给我看」不跳过、不询问是否验收，也不等用户查看；`awaiting_visual_review` 就继续看图。未通过或平台未就绪，不交可导入成品或本批导入指引；官网预览、结构校验、导入后回读都不能顶替。
-- **TXT 路线原位改卡**：走 [官网 Excel 批量修改](references/excel-bulk-edit.md)，不走普通 TXT 新建。纯正文不走中转；要替换已有图才自动进入 [Excel 换图](references/excel-image-replace.md)，APKG 只取真实引用，索引始终留本地。继承已选手动/脚本，不用 OpenAPI；按原 `card id` 改指定内容。最终 Excel 仍必须逐卡实看、交同稿平台并核对回执后才能上传；写完回读整表，换图另验实际显示。
+- **TXT 路线原位改卡**：走 [官网 Excel 批量修改](references/excel-bulk-edit.md)，不走普通 TXT 新建。纯正文不走中转；要替换已有图才自动进入 [Excel 换图](references/excel-image-replace.md)，APKG 只取真实引用，索引始终留本地。继承已选手动/脚本，不用 OpenAPI；按原 `card id` 改指定内容。最终 Excel 仍必须逐卡实看、交同稿平台并核对回执后才能上传；写完独立回读整表。TXT、Excel 写后均按 [G4 v2](../memo-cardest/references/review-v2.md) 仅复审差异或证据不足的卡，一致卡不再截图，真实客户端显示单独报告。
 - **实际上传/导入**：成品验收和平台交接之后，才确认本批范围、目标、账号与实际操作。只交文件不问导入、不上传；手动由用户上网点上传/导入；脚本提交须传 `--receipt`，在打开 Chrome 前、建目标及点导入前核查文件字节和活平台。目标不明确才按 [目标牌组选项](references/cli-contract.md#目标牌组选项) 确认。回执不是用户授权。
 - **手动登录后自动继续**仅用于已选脚本且实际获授权的操作，见 [登录交接](references/cli-contract.md#手动登录后自动继续试点)；不改变导入方式或验收门禁。
 - **APKG 中转**先读 [references/web-media.md](references/web-media.md)。待上传的包同样先验本地全批媒体预览、交链接并确认上传；脚本上传阶段只回填、不触碰目标。回填真实引用后，再用完整成品重过最终验收和导入确认。缺 APKG 或可复用来源时报告待打包、不删图改路线；不把试图预览当作中转上传许可。
@@ -88,7 +88,7 @@ python -B scripts/cli.py lint <实际TXT路径>
    用现成的 `T#` 行内标签，不发明新语法；它不破坏卡片，`lint_txt.py` 也照常通过。
 3. 标记稿通过逐卡验收并交检查平台，才交导入说明、TXT、PNG 目录和资产清单。
 4. 用户导入后：先只读核对牌组 `card_count` / `chapter_count`，按[回填流程](references/image-backfill.md)分别过资产上传和实际改卡的写前门禁，只替换标记行、更新后回读。
-5. 收尾必须做：标记残留数为 0、全部 `file id` 能被文件查询接口解析、抽样（必含「一卡多图」那张）
+5. 收尾必须做：标记残留数为 0、全部 `file id` 能被文件查询接口解析、逐张独立回读并
    与本地交付文本逐字符一致。
 
 最容易踩的坑：**一张卡挂两个资产时，不要整轮只读一次远端快照**，否则处理第二个资产会用旧正文覆盖掉

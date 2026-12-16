@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from card_limits import limits_for
+from web_readback import Export, missing_visual, persist, txt_result
 from creator_handoff import file_sha, require_txt_receipt, sha
 from lint_txt import lint_text
 from login_handoff import AccountGuard, account_arg, browser_context
@@ -23,16 +24,14 @@ def export_bodies(page, expected):
         payload, count = preview_text(read_txt(path))
     if count != expected:
         raise ValueError("官网保留语法导出的卡数和预期不一致。")
-    return card_bodies(payload)
+    return Export(payload)
 
 
 def verify_batch(before, after, batch):
-    n = len(batch)
-    if len(after) != len(before) + n:
+    result, _ = txt_result(before, after, batch)
+    if result["reason"] == "count":
         raise ValueError("回读总卡数不一致。")
-    matches = sum(after[i:i+n] == batch and after[:i] + after[i+n:] == before
-                  for i in range(len(before) + 1))
-    if matches != 1:
+    if not result["verified"]:
         raise ValueError("无法在回读中唯一定位有序新增正文；同名卡也必须逐卡对应。")
 
 
@@ -110,7 +109,7 @@ def run_import(ctx, args, payload, expected, *, record=print, pause=input, guard
         raise ValueError("必须选择已有牌组；本命令不新建牌组。")
     record(f"已定位目标牌组：{args.target_name}")
     if args.commit:
-        batch = card_bodies(payload)
+        batch = Export(payload)
         try:
             before_count = 0 if creating else existing_count(dest)
             record(f"提交前卡数：{before_count}；尚未点击导入。")
@@ -155,7 +154,21 @@ def run_import(ctx, args, payload, expected, *, record=print, pause=input, guard
         record(f"导入面板已关闭，待独立回读：{url}")
         check = open_editor(ctx, url, args.target_name)
         check.locator("header").get_by_text(count_pattern(before_count + expected)).wait_for(timeout=25_000)
-        verify_batch(before, export_bodies(check, before_count + expected), batch)
+        after = export_bodies(check, before_count + expected)
+        report, changes = txt_result(before, after, batch)
+        if "start" in report:
+            missing = missing_visual(getattr(args, "receipt", None), len(batch))
+            if missing:
+                changes.update({str(i+1): after[report["start"]+i] for i in missing})
+                report.update(verified=False, reason="insufficient_evidence", visual_keys=list(changes),
+                              matched=len(batch)-len(changes))
+        proof = persist(getattr(args, "receipt", None), "txt", report,
+                        [list(after), getattr(after, "chapters", [])], changes)
+        if proof:
+            record(f"回读回执：{proof}；待视觉复审：{len(changes)} 张")
+        verify_batch(before, after, batch)
+        if not report["verified"]:
+            raise ValueError("写前证据缺失，异常卡待复审。")
     except Exception as exc:
         raise RuntimeError("已尝试提交一次，但提交或正文回读未确认；请先检查牌组，不要重跑。") from exc
     record(f"已独立回读：{before_count} → {before_count + expected} 张；本批有序正文 {expected}/{expected} 一致。")

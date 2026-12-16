@@ -14,6 +14,7 @@ import bulk_edit_images as images
 from bulk_edit_xlsx import build, json_data, json_read, json_write, need, projection, read_book
 from creator_handoff import require_receipt, sha
 from import_txt import existing_count
+from web_readback import missing_visual, persist
 from login_handoff import AccountGuard, account_arg, browser_context
 from web_media import DEFAULT_PROFILE, HOME_URL, library, open_editor, open_named_editor, web_url
 
@@ -243,6 +244,21 @@ class ExcelConfirmationError(RuntimeError):
     """The file may have been selected, but the final confirmation was not clicked."""
 
 
+def compare_export(folder, batch, actual, receipt=None):
+    report = matches(batch.after, actual)
+    changes = {row.card_id: row.content for row in actual if row.card_id in report.get("different_card_ids", [])}
+    if receipt and "different_card_ids" in report:
+        missing = missing_visual(receipt, len(batch.ids))
+        if missing:
+            affected = {batch.ids[i] for i in missing}
+            changes.update({row.card_id: row.content for row in actual if row.card_id in affected})
+            report.update(verified=False, reason="insufficient_evidence")
+    report.update(visual_keys=list(changes), matched=len(actual)-len(changes)
+                  if "different_card_ids" in report else 0)
+    proof = persist(receipt, "xlsx", report, [asdict(row) for row in actual], changes, folder)
+    return dict(report, readback_receipt=proof)
+
+
 def excel_confirmation(page):
     title = page.get_by_text("导入牌组", exact=True).and_(page.locator(":visible"))
     # In a nested dialog, the title's nearest dialog owns the Import button, not its parent.
@@ -346,9 +362,12 @@ def apply(ctx, folder, batch, receipt_path, guard, *, record=print):
         for index in range(3):
             if index:
                 time.sleep(2)
-            report = {**matches(batch.after, reread(ctx, batch.target)), "submission": submission}
-            if report["verified"]:
-                return {**report, "status": "verified", "changed_cards": len(batch.ids)}
+            actual = reread(ctx, batch.target)
+            if matches(batch.after, actual)["verified"]:
+                break
+        report = dict(compare_export(folder, batch, actual, receipt_path), submission=submission)
+        if report["verified"]:
+            return {**report, "status": "verified", "changed_cards": len(batch.ids)}
         return {**report, "status": "upload_result_uncertain", "next": "readback only"}
     except Exception as exc:
         raise RuntimeError("已尝试上传，独立回读未完成；不要重传，只运行 readback 核对。") from exc
@@ -433,7 +452,7 @@ def run(args):
             count = existing_count(dest)
             return snapshot(args.out, download_excel(dest), target, card_count=count)
         if args.action == "readback":
-            report = matches(batch.after, reread(ctx, batch.target))
+            report = compare_export(args.batch, batch, reread(ctx, batch.target), args.receipt)
             result = {**report, "status": "verified" if report["verified"] else "not_verified",
                       "changed_cards": len(batch.ids)}
         else:

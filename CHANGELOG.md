@@ -2,6 +2,19 @@
 
 遵循语义化版本：修 bug → patch，新增能力 → minor，改变契约 → major。
 
+## v1.4.21 — 2026-12-16
+
+影响面：memo-txt(SKILL.md, agents/openai.yaml, references/excel-image-replace.md, scripts/bulk_edit.py, scripts/import_txt.py, scripts/web_readback.py, scripts/test_web_readback.py, version.json)
+
+### 新增
+
+- 新增官网写后独立回读 `web_readback.py` 与回归测试。
+
+### 变更
+
+- TXT、Excel 写后按 G4 v2 只复审差异或证据不足的卡；一致卡不重复截图，真实客户端显示单独报告。
+- Excel 换图与 import-txt 的回读/回填边界同步更新。
+
 ## v1.4.20 — 2026-12-09
 
 影响面：memo-txt(SKILL.md, README.md, agents/openai.yaml, references/cli-contract.md, references/series-sync.md, references/satellites.md, scripts/*.py, version.json)
